@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>图表分析</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="app-header">
+    <div class="app-title">
+        <span class="brand-dot"></span>
+        <div>
+            <h1>电商订单分析系统</h1>
+            <p>Apache ECharts 销售额分析</p>
+        </div>
+    </div>
+    <nav class="nav-tabs" aria-label="主导航">
+        <a href="orders.html">订单明细</a>
+        <a class="active" href="charts.html">图表分析</a>
+        <a href="login.html" data-logout="true">退出</a>
+    </nav>
+</header>
+
+<main class="workspace">
+    <section class="hero-panel compact">
+        <div>
+            <span class="section-kicker">Analytics</span>
+            <h2>统计结果可视化</h2>
+            <p>图表数据来自 Spark 写入 MySQL 的 `order_stats` 表，下方表格展示每个图表使用的原始聚合数据。</p>
+        </div>
+        <div class="hero-actions">
+            <button id="refreshCharts" class="secondary-button">刷新图表</button>
+        </div>
+    </section>
+
+    <section class="chart-layout">
+        <article class="analysis-panel wide">
+            <div class="panel-heading">
+                <div>
+                    <h2>商品分类销售额</h2>
+                    <p>柱状图展示不同商品分类贡献的销售额。</p>
+                </div>
+                <span class="chart-type">柱状图</span>
+            </div>
+            <div id="categoryChart" class="echart"></div>
+            <div class="mini-table-wrap">
+                <table>
+                    <thead>
+                    <tr><th>商品分类</th><th>销售额</th></tr>
+                    </thead>
+                    <tbody id="categoryRows"></tbody>
+                </table>
+            </div>
+        </article>
+
+        <article class="analysis-panel">
+            <div class="panel-heading">
+                <div>
+                    <h2>省份销售占比</h2>
+                    <p>扇形图展示各省份销售额占比。</p>
+                </div>
+                <span class="chart-type">扇形图</span>
+            </div>
+            <div id="provinceChart" class="echart"></div>
+            <div class="mini-table-wrap">
+                <table>
+                    <thead>
+                    <tr><th>省份</th><th>销售额</th></tr>
+                    </thead>
+                    <tbody id="provinceRows"></tbody>
+                </table>
+            </div>
+        </article>
+
+        <article class="analysis-panel">
+            <div class="panel-heading">
+                <div>
+                    <h2>每日销售趋势</h2>
+                    <p>折线图展示每天销售额变化。</p>
+                </div>
+                <span class="chart-type">折线图</span>
+            </div>
+            <div id="dailyChart" class="echart"></div>
+            <div class="mini-table-wrap">
+                <table>
+                    <thead>
+                    <tr><th>日期</th><th>销售额</th></tr>
+                    </thead>
+                    <tbody id="dailyRows"></tbody>
+                </table>
+            </div>
+        </article>
+    </section>
+</main>
+
+<script src="js/echarts.min.js"></script>
+<script src="js/api.js"></script>
+<script>
+    const authReady = requireToken();
+
+    const palette = ['#2563eb', '#16a34a', '#f97316', '#dc2626', '#7c3aed', '#0891b2', '#ca8a04', '#be185d'];
+    let categoryChart;
+    let provinceChart;
+    let dailyChart;
+
+    function normalizeStats(rows) {
+        return (rows || []).map(function (row) {
+            return {
+                name: row.statName,
+                value: Number(row.statValue || 0),
+                date: row.statDate
+            };
+        });
+    }
+
+    function renderStatTable(id, rows, firstLabel) {
+        const tbody = document.getElementById(id);
+        renderRows(tbody, rows, [
+            function (row) { return safeText(firstLabel === 'date' ? (row.date || row.name) : row.name); },
+            function (row) { return '<strong class="money">￥' + formatMoney(row.value) + '</strong>'; }
+        ], '暂无统计数据');
+    }
+
+    function initCharts() {
+        categoryChart = echarts.init(document.getElementById('categoryChart'));
+        provinceChart = echarts.init(document.getElementById('provinceChart'));
+        dailyChart = echarts.init(document.getElementById('dailyChart'));
+        window.addEventListener('resize', function () {
+            categoryChart.resize();
+            provinceChart.resize();
+            dailyChart.resize();
+        });
+    }
+
+    function setChartLoading(isLoading) {
+        [categoryChart, provinceChart, dailyChart].forEach(function (chart) {
+            if (!chart) return;
+            if (isLoading) {
+                chart.showLoading({ text: '加载中', color: '#2563eb', textColor: '#475569', maskColor: 'rgba(255,255,255,0.72)' });
+            } else {
+                chart.hideLoading();
+            }
+        });
+    }
+
+    async function loadCharts() {
+        setChartLoading(true);
+        try {
+            const category = normalizeStats(await fetchJson('/api/stats/category'));
+            const province = normalizeStats(await fetchJson('/api/stats/province'));
+            const daily = normalizeStats(await fetchJson('/api/stats/daily'));
+
+            categoryChart.setOption({
+                color: palette,
+                tooltip: { trigger: 'axis', valueFormatter: function (value) { return '￥' + formatMoney(value); } },
+                grid: { left: 48, right: 24, top: 28, bottom: 42 },
+                xAxis: { type: 'category', data: category.map(function (item) { return item.name; }), axisTick: { show: false } },
+                yAxis: { type: 'value', axisLabel: { formatter: function (value) { return value >= 10000 ? value / 10000 + '万' : value; } }, splitLine: { lineStyle: { color: '#e2e8f0' } } },
+                series: [{ type: 'bar', data: category.map(function (item) { return item.value; }), barMaxWidth: 42, itemStyle: { borderRadius: [6, 6, 0, 0] } }]
+            });
+
+            provinceChart.setOption({
+                color: palette,
+                tooltip: { trigger: 'item', formatter: function (item) { return item.name + '<br/>￥' + formatMoney(item.value) + '，' + item.percent + '%'; } },
+                legend: { bottom: 0, type: 'scroll' },
+                series: [{ type: 'pie', radius: ['42%', '70%'], center: ['50%', '44%'], avoidLabelOverlap: true, data: province }]
+            });
+
+            dailyChart.setOption({
+                color: ['#2563eb'],
+                tooltip: { trigger: 'axis', valueFormatter: function (value) { return '￥' + formatMoney(value); } },
+                grid: { left: 52, right: 24, top: 28, bottom: 42 },
+                xAxis: { type: 'category', data: daily.map(function (item) { return item.name; }), boundaryGap: false, axisTick: { show: false } },
+                yAxis: { type: 'value', axisLabel: { formatter: function (value) { return value >= 10000 ? value / 10000 + '万' : value; } }, splitLine: { lineStyle: { color: '#e2e8f0' } } },
+                series: [{ type: 'line', smooth: true, symbolSize: 7, data: daily.map(function (item) { return item.value; }), areaStyle: { color: 'rgba(37, 99, 235, 0.10)' } }]
+            });
+
+            renderStatTable('categoryRows', category, 'name');
+            renderStatTable('provinceRows', province, 'name');
+            renderStatTable('dailyRows', daily, 'date');
+        } catch (error) {
+            renderStatTable('categoryRows', [], 'name');
+            renderStatTable('provinceRows', [], 'name');
+            renderStatTable('dailyRows', [], 'date');
+        } finally {
+            setChartLoading(false);
+        }
+    }
+
+    document.getElementById('refreshCharts').addEventListener('click', loadCharts);
+    document.querySelector('[data-logout="true"]').addEventListener('click', function () {
+        clearToken();
+    });
+    if (authReady) {
+        initCharts();
+        loadCharts();
+    }
+</script>
+</body>
+</html>

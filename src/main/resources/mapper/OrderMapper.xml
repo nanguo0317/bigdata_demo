@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.heima.bigdatedemo.mapper.OrderMapper">
+
+    <select id="selectOrdersPage" resultType="com.heima.bigdatedemo.entity.OrderData">
+        select
+            id,
+            order_no,
+            customer_name,
+            product_category,
+            product_name,
+            order_amount,
+            order_date,
+            province
+        from order_data
+        order by order_date desc, id desc
+        limit #{size} offset #{offset}
+    </select>
+
+    <select id="countOrders" resultType="long">
+        select count(*) from order_data
+    </select>
+
+    <select id="selectStatsByType" resultType="com.heima.bigdatedemo.entity.StatItem">
+        select
+            id,
+            stat_type,
+            stat_name,
+            stat_value,
+            stat_date
+        from order_stats
+        where stat_type = #{statType}
+        order by
+            case when stat_date is null then 1 else 0 end,
+            stat_date,
+            stat_value desc
+    </select>
+</mapper>

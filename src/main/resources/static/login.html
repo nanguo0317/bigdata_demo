@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>电商订单分析系统</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="login-screen">
+<main class="login-shell">
+    <section class="login-copy">
+        <div class="brand-mark">Spark Commerce</div>
+        <h1>电商订单分析系统</h1>
+        <p>从 CSV 原始订单到 Spark 清洗统计，再到 MySQL 和 Spring Boot 展示，完整演示离线大数据作业流程。</p>
+        <div class="login-facts">
+            <span>1 万条原始数据</span>
+            <span>MyBatis 分页查询</span>
+            <span>ECharts 图表分析</span>
+        </div>
+    </section>
+
+    <section class="login-panel" aria-label="登录">
+        <h2>登录演示系统</h2>
+        <p>默认账号已填好，适合答辩时快速进入页面。</p>
+        <form id="loginForm">
+            <label>
+                用户名
+                <input name="username" value="admin" autocomplete="username">
+            </label>
+            <label>
+                密码
+                <input name="password" type="password" value="123456" autocomplete="current-password">
+            </label>
+            <button type="submit">进入系统</button>
+        </form>
+        <div id="message" class="message" role="status"></div>
+    </section>
+</main>
+<script src="js/api.js"></script>
+<script>
+    document.getElementById('loginForm').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const formData = new FormData(event.target);
+        const message = document.getElementById('message');
+        message.textContent = '正在登录...';
+        message.className = 'message';
+        try {
+            const result = await login(formData.get('username'), formData.get('password'));
+            const token = String(result || '').trim();
+            if (token && token !== '0') {
+                saveToken(token);
+                message.textContent = '登录成功，正在进入订单明细';
+                message.className = 'message success';
+                location.href = 'orders.html';
+            } else {
+                message.textContent = '用户名或密码错误';
+                message.className = 'message error';
+            }
+        } catch (error) {
+            console.error(error);
+            message.textContent = error.message || '接口请求失败，请确认后端已启动';
+            message.className = 'message error';
+        }
+    });
+</script>
+</body>
+</html>

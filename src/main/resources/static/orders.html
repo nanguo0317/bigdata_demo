@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>订单明细</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="app-header">
+    <div class="app-title">
+        <span class="brand-dot"></span>
+        <div>
+            <h1>电商订单分析系统</h1>
+            <p>离线 Spark 清洗后的订单明细</p>
+        </div>
+    </div>
+    <nav class="nav-tabs" aria-label="主导航">
+        <a class="active" href="orders.html">订单明细</a>
+        <a href="charts.html">图表分析</a>
+        <a href="login.html" data-logout="true">退出</a>
+    </nav>
+</header>
+
+<main class="workspace">
+    <section class="hero-panel compact">
+        <div>
+            <span class="section-kicker">Orders</span>
+            <h2>清洗后订单分页查询</h2>
+            <p>后端通过 MyBatis 分页读取 MySQL，避免 1 万条订单一次性加载造成页面卡顿。</p>
+        </div>
+        <div class="hero-actions">
+            <button id="refreshBtn" class="secondary-button">刷新数据</button>
+        </div>
+    </section>
+
+    <section class="metrics-grid">
+        <div class="metric-tile">
+            <span>总订单数</span>
+            <strong id="totalCount">0</strong>
+        </div>
+        <div class="metric-tile">
+            <span>当前页订单额</span>
+            <strong id="pageAmount">0.00</strong>
+        </div>
+        <div class="metric-tile">
+            <span>分页状态</span>
+            <strong id="pageState">第 1 页</strong>
+        </div>
+        <div class="metric-tile">
+            <span>数据链路</span>
+            <strong>Spark + MySQL</strong>
+        </div>
+    </section>
+
+    <section class="data-panel">
+        <div class="panel-heading">
+            <div>
+                <h2>订单明细表</h2>
+                <p id="tableHint">正在读取分页数据</p>
+            </div>
+            <label class="inline-control">
+                每页
+                <select id="pageSize">
+                    <option value="10">10</option>
+                    <option value="20" selected>20</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                </select>
+                条
+            </label>
+        </div>
+
+        <div id="orderLoading" class="skeleton-table">
+            <span></span><span></span><span></span><span></span>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>订单号</th>
+                    <th>客户</th>
+                    <th>分类</th>
+                    <th>商品</th>
+                    <th>金额</th>
+                    <th>日期</th>
+                    <th>省份</th>
+                </tr>
+                </thead>
+                <tbody id="orderBody"></tbody>
+            </table>
+        </div>
+
+        <div class="pager" aria-label="分页">
+            <button id="prevBtn" class="secondary-button">上一页</button>
+            <div class="pager-status">
+                <span id="pagerText">第 1 / 1 页</span>
+                <span id="totalText">共 0 条</span>
+            </div>
+            <button id="nextBtn" class="secondary-button">下一页</button>
+        </div>
+    </section>
+</main>
+
+<script src="js/api.js"></script>
+<script>
+    const authReady = requireToken();
+
+    let currentPage = 1;
+    let currentSize = 20;
+    let totalPages = 1;
+
+    function setLoading(isLoading) {
+        document.getElementById('orderLoading').style.display = isLoading ? 'grid' : 'none';
+    }
+
+    async function loadOrders() {
+        setLoading(true);
+        const tbody = document.getElementById('orderBody');
+        try {
+            const pageData = await fetchJson('/api/orders?page=' + currentPage + '&size=' + currentSize);
+            totalPages = Math.max(Number(pageData.pages || 1), 1);
+            currentPage = Math.min(Number(pageData.page || currentPage), totalPages);
+            let pageAmount = 0;
+            renderRows(tbody, pageData.records || [], [
+                function (order) { return safeText(order.orderNo); },
+                function (order) { return safeText(order.customerName); },
+                function (order) { return '<span class="tag">' + safeText(order.productCategory) + '</span>'; },
+                function (order) { return safeText(order.productName); },
+                function (order) {
+                    const amount = Number(order.orderAmount || 0);
+                    pageAmount += amount;
+                    return '<strong class="money">￥' + formatMoney(amount) + '</strong>';
+                },
+                function (order) { return safeText(order.orderDate); },
+                function (order) { return safeText(order.province); }
+            ], '当前页没有订单数据');
+
+            setText('totalCount', Number(pageData.total || 0).toLocaleString('zh-CN'));
+            setText('pageAmount', formatMoney(pageAmount));
+            setText('pageState', '第 ' + currentPage + ' 页');
+            setText('tableHint', '当前显示第 ' + currentPage + ' 页，每页 ' + pageData.size + ' 条');
+            setText('pagerText', '第 ' + currentPage + ' / ' + totalPages + ' 页');
+            setText('totalText', '共 ' + Number(pageData.total || 0).toLocaleString('zh-CN') + ' 条');
+            document.getElementById('prevBtn').disabled = currentPage <= 1;
+            document.getElementById('nextBtn').disabled = currentPage >= totalPages;
+        } catch (error) {
+            renderRows(tbody, [], [
+                function () { return ''; },
+                function () { return ''; },
+                function () { return ''; },
+                function () { return '接口请求失败，请确认 Spring Boot 和 MySQL 已启动'; },
+                function () { return ''; },
+                function () { return ''; },
+                function () { return ''; }
+            ], '接口请求失败，请确认 Spring Boot 和 MySQL 已启动');
+            setText('tableHint', '加载失败');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    document.getElementById('refreshBtn').addEventListener('click', loadOrders);
+    document.getElementById('pageSize').addEventListener('change', function (event) {
+        currentSize = Number(event.target.value);
+        currentPage = 1;
+        loadOrders();
+    });
+    document.getElementById('prevBtn').addEventListener('click', function () {
+        if (currentPage > 1) {
+            currentPage -= 1;
+            loadOrders();
+        }
+    });
+    document.getElementById('nextBtn').addEventListener('click', function () {
+        if (currentPage < totalPages) {
+            currentPage += 1;
+            loadOrders();
+        }
+    });
+    document.querySelector('[data-logout="true"]').addEventListener('click', function () {
+        clearToken();
+    });
+
+    if (authReady) {
+        loadOrders();
+    }
+</script>
+</body>
+</html>
