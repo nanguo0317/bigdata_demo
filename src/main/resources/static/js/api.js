@@ -38,17 +38,47 @@ async function login(username, password) {
 }
 
 async function fetchJson(url) {
+    const response = await request(url, {
+        method: 'GET'
+    });
+    return response.json();
+}
+
+async function sendJson(url, method, data) {
+    const options = {
+        method: method,
+        headers: {
+            'Content-Type': 'application/json;charset=UTF-8'
+        }
+    };
+    if (data !== undefined) {
+        options.body = JSON.stringify(data);
+    }
+    const response = await request(url, options);
+    const text = await response.text();
+    if (!text) {
+        return null;
+    }
+    try {
+        return JSON.parse(text);
+    } catch (error) {
+        return text;
+    }
+}
+
+async function request(url, options) {
     const controller = new AbortController();
     const timeout = setTimeout(function () {
         controller.abort();
     }, 6000);
     try {
+        const headers = options.headers || {};
         const token = getToken();
-        const headers = {};
         if (token) {
             headers.token = token;
         }
         const response = await fetch(url, {
+            ...options,
             signal: controller.signal,
             headers: headers
         });
@@ -58,9 +88,10 @@ async function fetchJson(url) {
             throw new Error('登录已失效');
         }
         if (!response.ok) {
-            throw new Error('请求失败: ' + url);
+            const message = await response.text();
+            throw new Error(message || ('请求失败: ' + url));
         }
-        return response.json();
+        return response;
     } finally {
         clearTimeout(timeout);
     }

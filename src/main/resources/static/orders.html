@@ -26,10 +26,11 @@
     <section class="hero-panel compact">
         <div>
             <span class="section-kicker">Orders</span>
-            <h2>清洗后订单分页查询</h2>
-            <p>后端通过 MyBatis 分页读取 MySQL，避免 1 万条订单一次性加载造成页面卡顿。</p>
+            <h2>订单明细管理</h2>
+            <p>订单增删改会按受影响的分类、省份和日期增量更新统计表，图表页会同步反映业务数据变化。</p>
         </div>
-        <div class="hero-actions">
+        <div class="hero-actions action-cluster">
+            <button id="addOrderBtn">增加订单</button>
             <button id="refreshBtn" class="secondary-button">刷新数据</button>
         </div>
     </section>
@@ -48,8 +49,8 @@
             <strong id="pageState">第 1 页</strong>
         </div>
         <div class="metric-tile">
-            <span>数据链路</span>
-            <strong>Spark + MySQL</strong>
+            <span>统计更新</span>
+            <strong>增量同步</strong>
         </div>
     </section>
 
@@ -86,6 +87,7 @@
                     <th>金额</th>
                     <th>日期</th>
                     <th>省份</th>
+                    <th class="actions-column">操作</th>
                 </tr>
                 </thead>
                 <tbody id="orderBody"></tbody>
@@ -103,16 +105,229 @@
     </section>
 </main>
 
-<script src="js/api.js"></script>
+<dialog id="orderDialog" class="modal-dialog">
+    <form id="orderForm" class="modal-card">
+        <div class="modal-heading">
+            <div>
+                <h2 id="orderDialogTitle">增加订单</h2>
+                <p>分类、省份和日期会影响 order_stats，商品名只保存到订单明细。</p>
+            </div>
+            <button type="button" class="icon-button" data-close-order aria-label="关闭">×</button>
+        </div>
+        <input type="hidden" id="orderId">
+        <div class="form-grid">
+            <label>
+                订单号
+                <input id="orderNo" name="orderNo" required maxlength="50">
+            </label>
+            <label>
+                客户
+                <input id="customerName" name="customerName" required maxlength="50">
+            </label>
+            <label>
+                分类
+                <select id="productCategory" name="productCategory" required>
+                    <option value="">请选择分类</option>
+                    <option value="数码">数码</option>
+                    <option value="家电">家电</option>
+                    <option value="食品">食品</option>
+                    <option value="服饰">服饰</option>
+                    <option value="美妆">美妆</option>
+                    <option value="母婴">母婴</option>
+                    <option value="运动">运动</option>
+                    <option value="图书">图书</option>
+                </select>
+            </label>
+            <label>
+                商品
+                <input id="productName" name="productName" required maxlength="100" placeholder="可自由输入商品名">
+            </label>
+            <label>
+                金额
+                <input id="orderAmount" name="orderAmount" type="number" min="0.01" step="0.01" required>
+            </label>
+            <label>
+                日期
+                <input id="orderDate" name="orderDate" type="date" required>
+            </label>
+            <label class="full-field">
+                省份
+                <select id="province" name="province" required>
+                    <option value="">请选择省份</option>
+                    <option value="福建">福建</option>
+                    <option value="广东">广东</option>
+                    <option value="河南">河南</option>
+                    <option value="湖北">湖北</option>
+                    <option value="江苏">江苏</option>
+                    <option value="山东">山东</option>
+                    <option value="四川">四川</option>
+                    <option value="浙江">浙江</option>
+                </select>
+            </label>
+        </div>
+        <p id="formMessage" class="form-message" role="status"></p>
+        <div class="modal-actions">
+            <button type="button" class="secondary-button" data-close-order>取消</button>
+            <button id="saveOrderBtn" type="submit">保存订单</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="deleteDialog" class="modal-dialog">
+    <form id="deleteForm" class="modal-card confirm-card">
+        <div class="modal-heading">
+            <div>
+                <h2>确认删除</h2>
+                <p id="deleteText">删除后会同步更新统计表。</p>
+            </div>
+        </div>
+        <div class="modal-actions">
+            <button type="button" class="secondary-button" data-close-delete>取消</button>
+            <button id="confirmDeleteBtn" type="submit" class="danger-button">删除订单</button>
+        </div>
+    </form>
+</dialog>
+
+<script src="js/api.js?v=20260625-crud2"></script>
 <script>
     const authReady = requireToken();
+    const validCategories = ['数码', '家电', '食品', '服饰', '美妆', '母婴', '运动', '图书'];
+    const validProvinces = ['福建', '广东', '河南', '湖北', '江苏', '山东', '四川', '浙江'];
 
     let currentPage = 1;
     let currentSize = 20;
     let totalPages = 1;
+    let currentRecords = [];
+    let editingOrder = null;
+    let deletingOrder = null;
+
+    const orderDialog = document.getElementById('orderDialog');
+    const deleteDialog = document.getElementById('deleteDialog');
+    const orderForm = document.getElementById('orderForm');
+    const deleteForm = document.getElementById('deleteForm');
+
+    async function orderSendJson(url, method, data) {
+        if (typeof sendJson === 'function') {
+            return sendJson(url, method, data);
+        }
+        const headers = {
+            'Content-Type': 'application/json;charset=UTF-8'
+        };
+        const token = typeof getToken === 'function'
+            ? getToken()
+            : localStorage.getItem('bigdata_demo_token');
+        if (token) {
+            headers.token = token;
+        }
+        const response = await fetch(url, {
+            method: method,
+            headers: headers,
+            body: data === undefined ? undefined : JSON.stringify(data)
+        });
+        if (response.status === 401) {
+            if (typeof clearToken === 'function') {
+                clearToken();
+            } else {
+                localStorage.removeItem('bigdata_demo_token');
+            }
+            location.href = 'login.html';
+            throw new Error('登录已失效');
+        }
+        if (!response.ok) {
+            const message = await response.text();
+            throw new Error(message || '请求失败');
+        }
+        const text = await response.text();
+        if (!text) {
+            return null;
+        }
+        try {
+            return JSON.parse(text);
+        } catch (error) {
+            return text;
+        }
+    }
 
     function setLoading(isLoading) {
         document.getElementById('orderLoading').style.display = isLoading ? 'grid' : 'none';
+    }
+
+    function orderToPayload() {
+        return {
+            orderNo: document.getElementById('orderNo').value.trim(),
+            customerName: document.getElementById('customerName').value.trim(),
+            productCategory: document.getElementById('productCategory').value,
+            productName: document.getElementById('productName').value.trim(),
+            orderAmount: Number(document.getElementById('orderAmount').value),
+            orderDate: document.getElementById('orderDate').value,
+            province: document.getElementById('province').value
+        };
+    }
+
+    function validatePayload(payload) {
+        if (!payload.orderNo || !payload.customerName || !payload.productName || !payload.orderDate) {
+            return '请填写完整订单信息';
+        }
+        if (!validCategories.includes(payload.productCategory)) {
+            return '请选择合法分类';
+        }
+        if (!validProvinces.includes(payload.province)) {
+            return '请选择合法省份';
+        }
+        if (!Number.isFinite(payload.orderAmount) || payload.orderAmount <= 0) {
+            return '金额必须大于 0';
+        }
+        return '';
+    }
+
+    function fillOrderForm(order) {
+        document.getElementById('orderId').value = order && order.id ? order.id : '';
+        document.getElementById('orderNo').value = order && order.orderNo ? order.orderNo : createOrderNo();
+        document.getElementById('customerName').value = order && order.customerName ? order.customerName : '';
+        document.getElementById('productCategory').value = order && order.productCategory ? order.productCategory : '';
+        document.getElementById('productName').value = order && order.productName ? order.productName : '';
+        document.getElementById('orderAmount').value = order && order.orderAmount ? Number(order.orderAmount).toFixed(2) : '';
+        document.getElementById('orderDate').value = order && order.orderDate ? order.orderDate : new Date().toISOString().slice(0, 10);
+        document.getElementById('province').value = order && order.province ? order.province : '';
+        document.getElementById('formMessage').textContent = '';
+    }
+
+    function createOrderNo() {
+        const now = new Date();
+        const datePart = now.getFullYear().toString()
+            + String(now.getMonth() + 1).padStart(2, '0')
+            + String(now.getDate()).padStart(2, '0');
+        return datePart + String(now.getTime()).slice(-6);
+    }
+
+    function openAddDialog() {
+        editingOrder = null;
+        document.getElementById('orderDialogTitle').textContent = '增加订单';
+        document.getElementById('saveOrderBtn').textContent = '添加订单';
+        fillOrderForm(null);
+        orderDialog.showModal();
+    }
+
+    function openEditDialog(order) {
+        editingOrder = order;
+        document.getElementById('orderDialogTitle').textContent = '修改订单';
+        document.getElementById('saveOrderBtn').textContent = '保存修改';
+        fillOrderForm(order);
+        orderDialog.showModal();
+    }
+
+    function openDeleteDialog(order) {
+        deletingOrder = order;
+        document.getElementById('deleteText').textContent = '确定删除订单 ' + order.orderNo + ' 吗？删除后会同步更新统计表。';
+        deleteDialog.showModal();
+    }
+
+    function closeOrderDialog() {
+        orderDialog.close();
+    }
+
+    function closeDeleteDialog() {
+        deleteDialog.close();
     }
 
     async function loadOrders() {
@@ -122,8 +337,9 @@
             const pageData = await fetchJson('/api/orders?page=' + currentPage + '&size=' + currentSize);
             totalPages = Math.max(Number(pageData.pages || 1), 1);
             currentPage = Math.min(Number(pageData.page || currentPage), totalPages);
+            currentRecords = pageData.records || [];
             let pageAmount = 0;
-            renderRows(tbody, pageData.records || [], [
+            renderRows(tbody, currentRecords, [
                 function (order) { return safeText(order.orderNo); },
                 function (order) { return safeText(order.customerName); },
                 function (order) { return '<span class="tag">' + safeText(order.productCategory) + '</span>'; },
@@ -131,10 +347,16 @@
                 function (order) {
                     const amount = Number(order.orderAmount || 0);
                     pageAmount += amount;
-                    return '<strong class="money">￥' + formatMoney(amount) + '</strong>';
+                    return '<strong class="money">￥ ' + formatMoney(amount) + '</strong>';
                 },
                 function (order) { return safeText(order.orderDate); },
-                function (order) { return safeText(order.province); }
+                function (order) { return safeText(order.province); },
+                function (order) {
+                    return '<div class="row-actions">'
+                        + '<button type="button" class="table-action" data-edit-id="' + order.id + '">修改</button>'
+                        + '<button type="button" class="table-action danger-text" data-delete-id="' + order.id + '">删除</button>'
+                        + '</div>';
+                }
             ], '当前页没有订单数据');
 
             setText('totalCount', Number(pageData.total || 0).toLocaleString('zh-CN'));
@@ -153,6 +375,7 @@
                 function () { return '接口请求失败，请确认 Spring Boot 和 MySQL 已启动'; },
                 function () { return ''; },
                 function () { return ''; },
+                function () { return ''; },
                 function () { return ''; }
             ], '接口请求失败，请确认 Spring Boot 和 MySQL 已启动');
             setText('tableHint', '加载失败');
@@ -161,6 +384,7 @@
         }
     }
 
+    document.getElementById('addOrderBtn').addEventListener('click', openAddDialog);
     document.getElementById('refreshBtn').addEventListener('click', loadOrders);
     document.getElementById('pageSize').addEventListener('change', function (event) {
         currentSize = Number(event.target.value);
@@ -178,6 +402,77 @@
             currentPage += 1;
             loadOrders();
         }
+    });
+    document.getElementById('orderBody').addEventListener('click', function (event) {
+        const editId = event.target.dataset.editId;
+        const deleteId = event.target.dataset.deleteId;
+        if (editId) {
+            const order = currentRecords.find(function (item) {
+                return String(item.id) === String(editId);
+            });
+            if (order) {
+                openEditDialog(order);
+            }
+        }
+        if (deleteId) {
+            const order = currentRecords.find(function (item) {
+                return String(item.id) === String(deleteId);
+            });
+            if (order) {
+                openDeleteDialog(order);
+            }
+        }
+    });
+    orderForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const saveButton = document.getElementById('saveOrderBtn');
+        const message = document.getElementById('formMessage');
+        const payload = orderToPayload();
+        const errorMessage = validatePayload(payload);
+        if (errorMessage) {
+            message.textContent = errorMessage;
+            return;
+        }
+        saveButton.disabled = true;
+        message.textContent = '正在保存...';
+        try {
+            if (editingOrder) {
+                await orderSendJson('/api/orders/' + editingOrder.id, 'PUT', payload);
+            } else {
+                await orderSendJson('/api/orders', 'POST', payload);
+                currentPage = 1;
+            }
+            closeOrderDialog();
+            await loadOrders();
+        } catch (error) {
+            message.textContent = error.message || '保存失败，请检查输入内容';
+        } finally {
+            saveButton.disabled = false;
+        }
+    });
+    deleteForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (!deletingOrder) {
+            return;
+        }
+        const button = document.getElementById('confirmDeleteBtn');
+        button.disabled = true;
+        try {
+            await orderSendJson('/api/orders/' + deletingOrder.id, 'DELETE');
+            closeDeleteDialog();
+            await loadOrders();
+        } catch (error) {
+            alert(error.message || '删除失败');
+        } finally {
+            button.disabled = false;
+            deletingOrder = null;
+        }
+    });
+    document.querySelectorAll('[data-close-order]').forEach(function (button) {
+        button.addEventListener('click', closeOrderDialog);
+    });
+    document.querySelectorAll('[data-close-delete]').forEach(function (button) {
+        button.addEventListener('click', closeDeleteDialog);
     });
     document.querySelector('[data-logout="true"]').addEventListener('click', function () {
         clearToken();

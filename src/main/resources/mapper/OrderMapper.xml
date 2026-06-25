@@ -19,9 +19,79 @@
         limit #{size} offset #{offset}
     </select>
 
+    <select id="selectOrderById" resultType="com.heima.bigdatedemo.entity.OrderData">
+        select
+            id,
+            order_no,
+            customer_name,
+            product_category,
+            product_name,
+            order_amount,
+            order_date,
+            province
+        from order_data
+        where id = #{id}
+    </select>
+
     <select id="countOrders" resultType="long">
         select count(*) from order_data
     </select>
+
+    <insert id="insertOrder" useGeneratedKeys="true" keyProperty="id">
+        insert into order_data (
+            order_no,
+            customer_name,
+            product_category,
+            product_name,
+            order_amount,
+            order_date,
+            province
+        ) values (
+            #{orderNo},
+            #{customerName},
+            #{productCategory},
+            #{productName},
+            #{orderAmount},
+            #{orderDate},
+            #{province}
+        )
+    </insert>
+
+    <update id="updateOrder">
+        update order_data
+        set
+            order_no = #{orderNo},
+            customer_name = #{customerName},
+            product_category = #{productCategory},
+            product_name = #{productName},
+            order_amount = #{orderAmount},
+            order_date = #{orderDate},
+            province = #{province}
+        where id = #{id}
+    </update>
+
+    <delete id="deleteOrder">
+        delete from order_data where id = #{id}
+    </delete>
+
+    <update id="increaseStat">
+        update order_stats
+        set stat_value = stat_value + #{amount}
+        where stat_type = #{statType}
+          and stat_name = #{statName}
+    </update>
+
+    <insert id="insertStat">
+        insert into order_stats (stat_type, stat_name, stat_value, stat_date)
+        values (#{statType}, #{statName}, #{amount}, #{statDate})
+    </insert>
+
+    <delete id="deleteEmptyStat">
+        delete from order_stats
+        where stat_type = #{statType}
+          and stat_name = #{statName}
+          and stat_value &lt;= 0
+    </delete>
 
     <select id="selectStatsByType" resultType="com.heima.bigdatedemo.entity.StatItem">
         select
